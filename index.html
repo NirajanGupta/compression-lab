@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Compression Lab</title>
+<style>
+  :root { --bg:#fafafa; --fg:#1c1c1e; --muted:#6b6b70; --card:#fff; --line:#e2e2e6; --acc:#2455d6; --ok:#177a3c; --bad:#b42318; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16171a; --fg:#ececf0; --muted:#9a9aa3; --card:#1f2024; --line:#33343a; --acc:#7da2ff; --ok:#56c27d; --bad:#ff8a80; } }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui,sans-serif; }
+  main { max-width:900px; margin:0 auto; padding:16px; }
+  h1 { font-size:1.5rem; margin:.3em 0 0; } .sub { color:var(--muted); margin:0 0 1em; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin:12px 0; }
+  h2 { font-size:1.05rem; margin:0 0 8px; }
+  textarea, input[type=text] { width:100%; box-sizing:border-box; font:inherit; padding:8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); }
+  button { font:inherit; padding:6px 14px; border-radius:6px; border:1px solid var(--acc); background:var(--acc); color:#fff; cursor:pointer; }
+  button.alt { background:transparent; color:var(--acc); }
+  .tabs { display:flex; gap:8px; margin-bottom:8px; }
+  table { border-collapse:collapse; width:100%; font-size:.9rem; } th,td { text-align:left; padding:4px 8px; border-bottom:1px solid var(--line); }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  code, .mono { font-family:ui-monospace,monospace; font-size:.85rem; word-break:break-all; }
+  .ok { color:var(--ok); font-weight:600; } .bad { color:var(--bad); font-weight:600; }
+  .stats { display:flex; flex-wrap:wrap; gap:8px 24px; } .stats div span { display:block; color:var(--muted); font-size:.8rem; }
+  .stats div b { font-size:1.15rem; }
+  .err { color:var(--bad); min-height:1.2em; }
+  svg { max-width:100%; height:auto; }
+  .note { color:var(--muted); font-size:.85rem; }
+  label { display:block; font-weight:600; margin-bottom:4px; }
+  .scroll { overflow-x:auto; }
+  .lab-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap:16px; }
+  .lab-grid h3 { margin:0 0 4px; font-size:1rem; }
+  .compare-actions { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+  .rates { display:grid; gap:6px; margin:12px 0; }
+  .rate { display:grid; grid-template-columns:minmax(135px, 1fr) minmax(60px, 2fr) auto; align-items:center; gap:8px; }
+  .track { height:.65em; background:var(--line); border-radius:8px; overflow:hidden; }
+  .bar { height:100%; background:var(--acc); }
+  .rate:first-child .bar { opacity:.55; }
+  .rate b { font-size:.85rem; font-variant-numeric:tabular-nums; }
+  @media (max-width:450px) {
+    .rate { grid-template-columns:minmax(0, 1fr) auto; gap:4px 8px; }
+    .rate .track { grid-column:1 / -1; grid-row:2; }
+  }
+  details { margin:12px 0; }
+  summary { cursor:pointer; color:var(--acc); font-weight:600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Compression Lab</h1>
+  <p class="sub">Compare Huffman codes for individual characters and for pairs of characters.</p>
+
+  <div class="card">
+    <div class="tabs">
+      <button id="tabText" aria-pressed="true">Text input</button>
+      <button id="tabDist" class="alt" aria-pressed="false">Probability distribution</button>
+    </div>
+    <div id="textBox"><label for="text">Original text</label><textarea id="text" rows="3">ABABCDCD</textarea></div>
+    <div id="distBox" hidden><label for="dist">Symbol weights</label><input type="text" id="dist" value="A:0.8, B:0.2">
+      <p class="note">Format <code>symbol:weight</code>, comma separated. Weights are normalised if they do not sum to 1.</p></div>
+    <p><button id="run">Analyze</button> <span class="err" id="err" role="status"></span></p>
+  </div>
+
+  <div id="out" hidden>
+    <div class="card"><h2>Summary</h2><div class="stats" id="stats"></div><p id="checks"></p></div>
+    <section class="card" id="pairCard" aria-labelledby="pairHeading">
+      <h2 id="pairHeading">Same characters, different order</h2>
+      <p>Compare the original with a rearrangement that has the same character counts. The single-character code uses the same number of bits for both. A code learned from adjacent, nonoverlapping pairs can use a different number.</p>
+      <label for="comparison">Comparison text</label>
+      <textarea id="comparison" rows="2" aria-describedby="pairHelp"></textarea>
+      <div class="compare-actions">
+        <button id="compare">Compare texts</button>
+        <button id="shuffle" class="alt">Use shuffled original</button>
+      </div>
+      <p class="note" id="pairHelp">The shuffle is repeatable. You can also enter your own rearrangement. Pairing starts at the first Unicode code point and never overlaps. If one character is left over, the app encodes it using the single-character code. Sizes count payload bits and exclude codebooks and framing.</p>
+      <p class="err" id="pairError" role="status" hidden></p>
+      <div id="pairResults"></div>
+    </section>
+    <div class="card"><h2>Step 1 &ndash; Model and entropy</h2><div id="model" class="scroll"></div></div>
+    <div class="card"><h2>Step 2 &ndash; Huffman merges (lightest two first)</h2><div id="steps" class="scroll"></div>
+      <p class="note">Tie-break: nodes created earliest win ties (original symbols first, alphabetical). First removed node = branch 0, second = branch 1.</p></div>
+    <div class="card"><h2>Step 3 &ndash; Code tree</h2><div id="tree"></div></div>
+    <div class="card" id="encCard"><h2>Step 4 &ndash; Encode and decode</h2><div id="enc"></div></div>
+    <div class="card"><h2>Block coding: bits per symbol vs. entropy</h2>
+      <p class="note">Model prediction for independent, identically distributed symbols. It uses the single-character probabilities, so changing text order leaves the curve unchanged. For a source with at least two symbols, H &le; L<sub>n</sub>/n &lt; H + 1/n.</p>
+      <div id="curveChart"></div><div id="curveTable" class="scroll"></div></div>
+  </div>
+</main>
+<script src="core.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let mode = 'text';
+let analyzedText = null;
+let automaticComparison = true;
+const f = (x, d = 4) => x.toFixed(d);
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const vis = (s) => (s === ' ' ? '␣' : s === '\n' ? '⏎' : esc(s));
+
+function setMode(m) {
+  mode = m;
+  $('textBox').hidden = m !== 'text'; $('distBox').hidden = m !== 'dist';
+  $('tabText').className = m === 'text' ? '' : 'alt'; $('tabDist').className = m === 'dist' ? '' : 'alt';
+  $('tabText').setAttribute('aria-pressed', m === 'text');
+  $('tabDist').setAttribute('aria-pressed', m === 'dist');
+  run();
+}
+$('tabText').onclick = () => setMode('text'); $('tabDist').onclick = () => setMode('dist');
+$('comparison').oninput = () => { automaticComparison = false; };
+
+function drawTree(root, W) {
+  if (!root) return '';
+  if (!root.left) return '<p class="mono">Single symbol "' + vis(root.sym) + '" gets codeword 0.</p>';
+  let leaf = 0, maxD = 0;
+  (function pos(n, d) { n.d = d; maxD = Math.max(maxD, d);
+    if (!n.left) { n.x = leaf++; } else { pos(n.left, d + 1); pos(n.right, d + 1); n.x = (n.left.x + n.right.x) / 2; } })(root, 0);
+  const sx = Math.min(60, (W - 40) / Math.max(1, leaf - 1 || 1)), sy = 56, H = (maxD + 1) * sy + 20;
+  let lines = '', nodes = '';
+  (function draw(n) {
+    const x = 20 + n.x * sx, y = 20 + n.d * sy;
+    if (n.left) for (const [c, bit] of [[n.left, '0'], [n.right, '1']]) {
+      const cx = 20 + c.x * sx, cy = 20 + c.d * sy;
+      lines += `<line x1="${x}" y1="${y}" x2="${cx}" y2="${cy}" stroke="currentColor" opacity=".4"/>`;
+      lines += `<text x="${(x + cx) / 2 + (bit === '0' ? -8 : 8)}" y="${(y + cy) / 2}" font-size="11" fill="currentColor" text-anchor="middle">${bit}</text>`;
+      draw(c);
+    }
+    nodes += n.left ? `<circle cx="${x}" cy="${y}" r="3" fill="currentColor"/>`
+      : `<text x="${x}" y="${y + 4}" font-size="13" font-weight="700" text-anchor="middle" fill="var(--acc)">${vis(n.sym)}</text>`;
+  })(root);
+  return `<svg viewBox="0 0 ${40 + Math.max(1, leaf - 1) * sx} ${H}" width="${40 + Math.max(1, leaf - 1) * sx}">${lines}${nodes}</svg>`;
+}
+
+function drawCurve(cur, H) {
+  const W = 560, Ht = 220, m = { l: 44, r: 12, t: 12, b: 28 };
+  const ymax = Math.max(...cur.map((r) => r.upper), cur[0].perSymbol) * 1.05, ymin = Math.max(0, H * 0.8 - 0.05);
+  const X = (n) => m.l + (cur.length === 1 ? 0.5 : (n - 1) / (cur.length - 1)) * (W - m.l - m.r);
+  const Y = (v) => m.t + (1 - (v - ymin) / (ymax - ymin)) * (Ht - m.t - m.b);
+  const pl = (k) => cur.map((r) => X(r.n) + ',' + Y(r[k])).join(' ');
+  let s = `<svg viewBox="0 0 ${W} ${Ht}" width="${W}"><g font-size="11" fill="currentColor">`;
+  for (let i = 0; i <= 4; i++) { const v = ymin + (ymax - ymin) * i / 4; s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="currentColor" opacity=".12"/><text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end">${f(v, 2)}</text>`; }
+  cur.forEach((r) => (s += `<text x="${X(r.n)}" y="${Ht - 8}" text-anchor="middle">${r.n}</text>`));
+  s += `</g><line x1="${m.l}" x2="${W - m.r}" y1="${Y(H)}" y2="${Y(H)}" stroke="var(--ok)" stroke-dasharray="5 4"/>`;
+  s += `<polyline points="${pl('upper')}" fill="none" stroke="var(--bad)" stroke-dasharray="2 3" stroke-width="2"/>`;
+  s += `<polyline points="${pl('perSymbol')}" fill="none" stroke="var(--acc)" stroke-width="2.5"/>`;
+  cur.forEach((r) => (s += `<circle cx="${X(r.n)}" cy="${Y(r.perSymbol)}" r="3.5" fill="var(--acc)"/>`));
+  s += `</svg><p class="note"><span style="color:var(--acc)">&#9632;</span> L<sub>n</sub>/n &nbsp; <span style="color:var(--ok)">&#9632;</span> H(X) &nbsp; <span style="color:var(--bad)">&#9632;</span> H + 1/n &nbsp;(x-axis: block length n)</p>`;
+  return s;
+}
+
+function pairDetails(label, result) {
+  if (!result.pairCount) {
+    return `<section><h3>${label}</h3><p>No complete pair. The character is encoded with the single-character code.</p><p>Decoded text matches: <b class="${result.roundTripOk ? 'ok' : 'bad'}">${result.roundTripOk ? 'Yes' : 'No'}</b></p></section>`;
+  }
+  const { pairEntropy: H, averagePairLength: L } = result;
+  const withinBound = L >= H - 1e-12 && L < H + 1;
+  const bound = result.counts.length === 1
+    ? 'One distinct pair uses codeword 0, so its mean length equals the strict upper bound.'
+    : `<span class="${withinBound ? 'ok' : 'bad'}">H ≤ L &lt; H + 1 ${withinBound ? '✓' : '✗'}</span>`;
+  const rows = result.counts.slice(0, 64).map(({pair, count, probability, codeword}) =>
+    `<tr><td class="mono">${[...pair].map(vis).join('')}</td><td class="num">${count}</td><td class="num">${f(probability)}</td>
+    <td class="mono">${codeword}</td><td class="num">${codeword.length}</td></tr>`).join('');
+  const merges = result.steps.length ? `<ol>${result.steps.map(({a, b, w}) => `<li class="mono">${esc(a)} + ${esc(b)} → ${w}</li>`).join('')}</ol>` : '';
+  const payloadPreview = result.pairBits.slice(0, 120) + (result.pairBits.length > 120 ? '…' : '');
+  const tail = result.tail ? ` · trailing <code>${vis(result.tail)}</code> uses <code>${result.tailBits}</code>` : '';
+  return `<section><h3>${label}</h3>
+    <p>${result.pairCount} complete pairs${tail}</p>
+    <p>Pair entropy: <b>${f(H)}</b> bits/pair · Mean length: <b>${f(L)}</b> bits/pair<br>
+    ${bound}<br>Kraft sum: ${f(result.kraft)} · Decoded text matches: <b class="${result.roundTripOk ? 'ok' : 'bad'}">${result.roundTripOk ? 'Yes' : 'No'}</b></p>
+    <details${result.counts.length <= 8 ? ' open' : ''}><summary>Pair counts and Huffman code</summary>
+      <div class="scroll"><table><thead><tr><th>Pair</th><th class="num">Count</th><th class="num">p</th><th>Codeword</th><th class="num">Length</th></tr></thead><tbody>${rows}</tbody></table></div>
+      ${result.counts.length > 64 ? `<p class="note">Showing 64 of ${result.counts.length} distinct pairs.</p>` : ''}
+      ${merges}<p>Pair payload <code>${payloadPreview}</code></p>
+    </details></section>`;
+}
+
+function renderPairComparison() {
+  $('pairError').hidden = true;
+  $('pairResults').replaceChildren();
+  if (analyzedText === null) return;
+  try {
+    const comparison = $('comparison').value;
+    if ([...comparison].length > 50000) throw new Error('Limit: 50,000 Unicode code points.');
+    const {symbolCount, original, comparison: reordered} = Core.comparePairCoding(analyzedText, comparison);
+    const rates = [
+      ['Single characters (both)', original.symbolBits],
+      ['Pairs in original', original.payloadBits],
+      ['Pairs in comparison', reordered.payloadBits]
+    ];
+    const ceiling = Math.max(...rates.map(([, bits]) => bits));
+    const bars = rates.map(([label, bits]) => `<div class="rate"><span>${label}</span><div class="track" aria-hidden="true"><div class="bar" style="width:${bits / ceiling * 100}%"></div></div><b>${bits} bits · ${f(bits / symbolCount)} bits/char</b></div>`).join('');
+    $('pairResults').innerHTML = `<p class="ok">Same counts for all ${symbolCount} characters.</p>
+      ${analyzedText === comparison ? '<p class="note">The two texts are identical. Enter a different arrangement to compare pair patterns.</p>' : ''}
+      <div class="rates">${bars}</div>
+      <div class="lab-grid">${pairDetails('Original', original)}${pairDetails('Comparison', reordered)}</div>`;
+  } catch (error) {
+    $('pairError').textContent = error.message;
+    $('pairError').hidden = false;
+  }
+}
+
+$('compare').onclick = () => {
+  if (analyzedText !== $('text').value) run();
+  else renderPairComparison();
+};
+$('shuffle').onclick = () => { automaticComparison = true; run(); };
+
+function run() {
+  $('err').textContent = '';
+  try {
+    let entries, text = null, total = null, note = '';
+    if (mode === 'text') {
+      text = $('text').value;
+      if (!text) throw new Error('Please enter some text.');
+      total = [...text].length;
+      if (total > 50000) throw new Error('Limit: 50,000 Unicode code points.');
+      entries = Core.countSymbols(text);
+    } else {
+      const d = Core.parseDistribution($('dist').value);
+      entries = d.entries; if (d.normalized) note = ' (weights were normalised)';
+    }
+    if (entries.length > 64) throw new Error('Too many distinct symbols (' + entries.length + '); limit is 64 for the step display.');
+    const sum = entries.reduce((s, e) => s + e[1], 0);
+    const ps = entries.map((e) => e[1] / sum);
+    const h = Core.huffman(entries);
+    const lens = entries.map(([s]) => h.codes.get(s).length);
+    const H = Core.entropy(ps), L = Core.expectedLength(ps, lens), kraft = Core.kraftSum(lens);
+    const k = entries.length;
+    const fixed = Math.max(1, Math.ceil(Math.log2(k)));
+    const inBounds = L >= H - 1e-12 && (1 - L) + H > 0;
+
+    $('stats').innerHTML = `<div><span>Entropy H(X)</span><b>${f(H)}</b> bits</div><div><span>Huffman L</span><b>${f(L)}</b> bits/sym</div>` +
+      `<div><span>Efficiency H/L</span><b>${L > 0 && H > 0 ? f(100 * H / L, 1) + '%' : 'n/a'}</b></div><div><span>Fixed-length</span><b>${fixed}</b> bits/sym</div>` +
+      `<div><span>Kraft sum</span><b>${f(kraft, 4)}</b></div>`;
+    $('checks').innerHTML = `Source coding theorem H ≤ L &lt; H+1: ` + (k === 1 ? `<span class="note">single symbol: H = 0, L = 1 = H + 1 (the one-bit convention)</span>` : `<span class="${inBounds ? 'ok' : 'bad'}">${inBounds ? 'Pass ✓' : 'Fail ✗'}</span>`) + note;
+
+    let rows = '';
+    entries.forEach(([s, w], i) => { rows += `<tr><td class="mono">${vis(s)}</td><td class="num">${text ? w : f(w, 4)}</td><td class="num">${f(ps[i])}</td><td class="num">${f(-Math.log2(ps[i]))}</td><td class="mono">${h.codes.get(s)}</td><td class="num">${lens[i]}</td></tr>`; });
+    $('model').innerHTML = `<table><tr><th>Symbol</th><th class="num">${text ? 'Count' : 'Weight'}</th><th class="num">p(x)</th><th class="num">−log₂ p(x)</th><th>Codeword</th><th class="num">ℓ(x)</th></tr>${rows}</table>` +
+      `<p class="note">H(X) = −Σ p log₂ p = ${f(H, 6)} bits${text ? ' &middot; message length n = ' + total : ''}</p>`;
+
+    $('steps').innerHTML = h.steps.length ? '<table><tr><th>Step</th><th>Merge</th><th class="num">New weight</th><th>Remaining nodes</th></tr>' +
+      h.steps.map((s, i) => `<tr><td>${i + 1}</td><td class="mono">${esc(s.a)} + ${esc(s.b)}</td><td class="num">${+s.w.toPrecision(6)}</td><td class="mono">${esc(s.remaining.join(', '))}</td></tr>`).join('') + '</table>'
+      : '<p class="note">Only one symbol: nothing to merge.</p>';
+    $('tree').innerHTML = drawTree(h.root, 860);
+
+    if (text) {
+      $('encCard').hidden = false;
+      const bits = Core.encode(text, h.codes), back = Core.decode(bits, h.root), okRT = back === text;
+      const nsym = [...text].length;
+      $('enc').innerHTML = `<p>Encoded: <b>${bits.length}</b> bits vs. <b>${nsym * fixed}</b> bits fixed-length (${f(100 * (1 - bits.length / (nsym * fixed)), 1)}% saved) vs. <b>${new TextEncoder().encode(text).length * 8}</b> bits as UTF-8.</p>` +
+        `<p class="mono">${bits.length > 600 ? esc(bits.slice(0, 600)) + '…' : bits}</p>` +
+        `<p>Decoded text equals input: <span class="${okRT ? 'ok' : 'bad'}">${okRT ? 'YES ✓' : 'NO ✗'}</span> <span class="note">(code table not counted in the sizes)</span></p>`;
+    } else $('encCard').hidden = true;
+
+    const cur = Core.blockCurve(ps, 8);
+    $('curveChart').innerHTML = drawCurve(cur, H);
+    $('curveTable').innerHTML = '<table><tr><th class="num">n</th><th class="num">L<sub>n</sub> (bits/block)</th><th class="num">L<sub>n</sub>/n</th><th class="num">H + 1/n</th><th>In band?</th></tr>' +
+      cur.map((r) => { const ok = r.perSymbol >= H - 1e-12 && (1 / r.n - r.perSymbol) + H > 0; return `<tr><td class="num">${r.n}</td><td class="num">${f(r.Ln)}</td><td class="num">${f(r.perSymbol)}</td><td class="num">${f(r.upper)}</td><td class="${k === 1 ? 'note' : ok ? 'ok' : 'bad'}">${k === 1 ? 'At upper bound' : ok ? '✓' : '✗'}</td></tr>`; }).join('') + '</table>' +
+      (cur.length < 8 ? '<p class="note">Stopped at the 50,000-block limit or at the smallest representable block probability.</p>' : '');
+    analyzedText = text;
+    $('pairCard').hidden = text === null;
+    if (text !== null) {
+      if (automaticComparison) $('comparison').value = Core.shuffledText(text);
+      renderPairComparison();
+    }
+    $('out').hidden = false;
+  } catch (e) { analyzedText = null; $('err').textContent = e.message; $('out').hidden = true; }
+}
+$('run').onclick = run; run();
+</script>
+</body>
+</html>
